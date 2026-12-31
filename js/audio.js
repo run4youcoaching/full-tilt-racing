@@ -1,0 +1,25 @@
+// All sound is synthesised: engine loops built from firing pulses through exhaust resonances, plus tyres, wind and hits.
+import {clamp,lerp,rng} from './util.js';
+const ENG={v8:{base:[2400,5600],cyl:8,amp:[1,.55,.95,1,.5,.9,.6,.55],res:[[78,.020,1.2],[165,.014,1],[330,.008,.6],[720,.004,.35],[1500,.002,.16]],drive:2.2,g:.95},
+ i4:{base:[3000,7000],cyl:4,amp:[1,.8,.95,.84],res:[[118,.014,.9],[290,.009,1],[610,.005,.8],[1250,.003,.45],[2500,.0015,.2]],drive:2.6,g:.75},
+ v6:{base:[5200,10800],cyl:6,amp:[1,.82,.97,.86,.94,.8],res:[[210,.008,.7],[480,.005,1],[960,.003,.9],[2100,.0016,.6],[4200,.0008,.3]],drive:2.0,g:.62}};
+export class Sound{
+ constructor(){this.vol=1;this.on=true}
+ async start(){if(this.c){try{await this.c.resume()}catch{}return}const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const c=this.c=new C();try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch{}
+  this.m=c.createGain();this.m.gain.value=0;const k=c.createDynamicsCompressor();k.threshold.value=-14;k.ratio.value=5;this.m.connect(k).connect(c.destination);
+  const n=c.sampleRate*2,b=this.nb=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0);for(let i=0;i<n;i++)d[i]=Math.random()*2-1;
+  const ns=(type,f,q)=>{const s=c.createBufferSource();s.buffer=b;s.loop=true;const fl=c.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const g=c.createGain();g.gain.value=0;s.connect(fl).connect(g).connect(this.m);s.start(0,Math.random());return{f:fl.frequency,g:g.gain}};
+  this.sq=ns('bandpass',1050,9);this.sq2=ns('bandpass',1620,12);this.wind=ns('bandpass',500,.5);this.rum=ns('lowpass',150,.7);this.dirt=ns('bandpass',900,.6);this.crowd=ns('bandpass',620,.7);
+  try{await c.resume()}catch{}}
+ loop(t,li){const E=ENG[t],c=this.c,sr=c.sampleRate,rp=E.base[li],cyc=Math.round(sr*120/rp),N=6,n=cyc*N,b=c.createBuffer(1,n,sr),d=b.getChannelData(0),R=rng(li*7+E.cyl);
+  for(let k=0;k<N*E.cyl;k++){const at=Math.floor((k/E.cyl+(R()-.5)*.006)*cyc),a=E.amp[k%E.cyl]*(.9+R()*.2);for(const[f,dc,g]of E.res){const L=Math.min(n,Math.floor(dc*7*sr)),w=2*Math.PI*f*(1+(R()-.5)*.03)/sr;for(let i=0;i<L;i++)d[(at+i+n)%n]+=a*g*Math.sin(w*i)*Math.exp(-i/(dc*sr))*Math.min(1,i/12)}
+   for(let i=0;i<sr*.004;i++)d[(at+i+n)%n]+=a*(R()-.5)*.5*Math.exp(-i/(sr*.0015))}
+  let m=0;for(let i=0;i<n;i++){d[i]=Math.tanh(d[i]*E.drive*.55);m+=d[i]}m/=n;for(let i=0;i<n;i++)d[i]=(d[i]-m)*.7;return b}
+ engine(t){if(!this.c)return null;this.bk=this.bk||{};const B=this.bk[t]=this.bk[t]||[this.loop(t,0),this.loop(t,1)],c=this.c,o=c.createGain(),f=c.createBiquadFilter(),p=c.createStereoPanner?c.createStereoPanner():null;f.type='lowpass';f.frequency.value=2000;f.Q.value=.6;o.gain.value=0;const v=B.map(b=>{const s=c.createBufferSource(),g=c.createGain();s.buffer=b;s.loop=true;g.gain.value=0;s.connect(g).connect(f);s.start(0,Math.random()*.1);return{s,g:g.gain}});f.connect(o);p?o.connect(p).connect(this.m):o.connect(this.m);
+  return{set:(rpm,gas,gain,pan=0,dop=1)=>{const T=c.currentTime,E=ENG[t],x=clamp((rpm-E.base[0])/(E.base[1]-E.base[0]),0,1);v.forEach((q,i)=>{q.s.playbackRate.setTargetAtTime(clamp(rpm/E.base[i]*dop,.15,4),T,.018);q.g.setTargetAtTime(Math.sqrt(i?x:1-x),T,.03)});f.frequency.setTargetAtTime(lerp(700,t==='v6'?9000:6500,gas)*(.55+.45*x),T,.05);o.gain.setTargetAtTime(gain*E.g*lerp(.42,1,gas)*lerp(.7,1,x),T,.03);if(p)p.pan.setTargetAtTime(clamp(pan,-1,1),T,.05)},stop(){try{o.gain.setTargetAtTime(0,c.currentTime,.05);setTimeout(()=>{v.forEach(q=>q.s.stop());o.disconnect()},300)}catch{}}}}
+ world(v,scr,dirt,rough,air,crowd){if(!this.c)return;const T=this.c.currentTime,s=(p,x,k=.06)=>p.setTargetAtTime(x,T,k);const q=air?0:scr;s(this.sq.g,dirt?0:q*q*.55,.05);s(this.sq2.g,dirt?0:q*q*.28,.05);s(this.sq.f,900+q*260+v*1.5);s(this.sq2.f,1450+q*330);s(this.wind.g,clamp(v/80,0,1.2)**2*.20);s(this.wind.f,350+v*9);s(this.rum.g,air?0:clamp(v/30,0,1)*(.16+rough*.9));s(this.dirt.g,air?0:(dirt?clamp(v/22,0,1)*(.10+q*.30):0));s(this.crowd.g,crowd)}
+ hit(a){if(!this.c)return;const c=this.c,T=c.currentTime,s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=this.nb;f.type='lowpass';f.frequency.setValueAtTime(1800,T);f.frequency.exponentialRampToValueAtTime(120,T+.3);g.gain.setValueAtTime(clamp(a/9,.08,1)*1.3,T);g.gain.exponentialRampToValueAtTime(.001,T+.38);s.connect(f).connect(g).connect(this.m);s.start(T,Math.random());s.stop(T+.4)}
+ beep(f,d=.16,v=.22){if(!this.c)return;const c=this.c,T=c.currentTime,o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=f;g.gain.setValueAtTime(v,T);g.gain.setTargetAtTime(0,T+d,.03);o.connect(g).connect(this.m);o.start(T);o.stop(T+d+.25)}
+ pop(){if(!this.c)return;const c=this.c,T=c.currentTime,s=c.createBufferSource(),f=c.createBiquadFilter(),g=c.createGain();s.buffer=this.nb;f.type='bandpass';f.frequency.value=380;f.Q.value=.8;g.gain.setValueAtTime(.4,T);g.gain.exponentialRampToValueAtTime(.001,T+.09);s.connect(f).connect(g).connect(this.m);s.start(T,Math.random());s.stop(T+.1)}
+ master(x){if(this.m)this.m.gain.setTargetAtTime(this.on?x*.85:0,this.c.currentTime,.08)}
+}
